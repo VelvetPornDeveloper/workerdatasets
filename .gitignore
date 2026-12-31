@@ -1,0 +1,5 @@
+native/RandomX/
+native/build/
+native/randomx-verifier
+*.bin
+*.bin.*

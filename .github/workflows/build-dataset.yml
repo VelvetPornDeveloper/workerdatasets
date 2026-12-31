@@ -1,0 +1,55 @@
+name: build-dataset
+
+# Sunucu seed değişince bunu `gh workflow run build-dataset.yml -f seed=<hash>` ile tetikler.
+# Action: RandomX + exporter'ı derler, dataset'i üretir, 2 GiB sınırı için parçalara böler
+# ve bu repo'nun "dataset" release'ine yükler. İstemciler Cloudflare Worker proxy'si
+# üzerinden oradan indirir (bkz. ana projede cloudflare-worker/).
+on:
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: "RandomX seed hash (64 hex karakter)"
+        required: true
+
+# Aynı anda tek üretim; yeni tetikleme eskisini iptal eder (seed sık değişmez).
+concurrency:
+  group: build-dataset
+  cancel-in-progress: true
+
+permissions:
+  contents: write   # release asset yükleme/silme için
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Seed'i doğrula
+        run: |
+          SEED="${{ github.event.inputs.seed }}"
+          echo "$SEED" | grep -Eq '^[0-9a-f]{64}$' || { echo "geçersiz seed: $SEED"; exit 1; }
+          echo "SEED=$SEED" >> "$GITHUB_ENV"
+
+      - name: Derleme bağımlılıkları
+        run: sudo apt-get update && sudo apt-get install -y cmake g++ git
+
+      - name: Exporter'ı derle (RandomX v1.2.3 klonlanır)
+        run: |
+          chmod +x native/build.sh
+          # ARCH=native: build ve çalıştırma aynı runner'da olduğu için güvenli ve en hızlı.
+          # Dataset çıktısı ARCH'tan bağımsız (seed'den deterministik), sadece üretim hızlanır.
+          ARCH=native native/build.sh
+
+      - name: Dataset'i üret
+        run: |
+          ./native/randomx-verifier --export-dataset "$SEED" dataset.bin
+          ls -la dataset.bin
+
+      - name: Parçala + manifest + release'e yükle
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: dataset
+        run: node scripts/upload-dataset.mjs "$SEED" dataset.bin
